@@ -1,0 +1,21 @@
+[project]
+name = "u-net"
+version = "0.1.0"
+description = "A project to develop ai and computer vision models for biomedical image segmentation"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "torch",
+    "torchvision",
+    "numpy",
+    "matplotlib",
+    "pillow",
+    "opencv-python",
+    "ipython",
+    "jupyter",
+    "tifffile>=2026.7.14",
+    "imagecodecs>=2026.6.26",
+    "pandas>=3.0.3",
+    "pandoc>=2.4",
+]
+
