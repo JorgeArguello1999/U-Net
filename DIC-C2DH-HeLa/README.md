@@ -49,7 +49,7 @@ To evaluate U-Net's design choices, we conduct two experiments using a unified d
 
 ## ⚡ Execution Optimization & Bypass Checks
 
-To save computation time, the notebook [U-Net_tracking.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-Net_tracking.ipynb) implements automated bypass logic:
+To save computation time, the notebook [U-NET.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-NET.ipynb) implements automated bypass logic:
 
 ### 1. Conditional Training Skip
 Before starting the training loop, the notebook checks if the model weights (`.pth`) and learning history (`.json`) files already exist under the `compiles/` directory.
@@ -90,9 +90,8 @@ We verify the algorithm's performance on three distinct levels:
 ---
 
 ## 📁 Project Structure
-*   [U-Net_tracking.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-Net_tracking.ipynb): Primary notebook containing full tracking, 70-20-10 shuffle data loader, bypass checks, and figure export logic.
-*   [U-NET.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-NET.ipynb): Educational Jupyter notebook with detailed step-by-step U-Net explanations.
+*   [U-NET.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-NET.ipynb): Single master Jupyter notebook containing full tracking, 70-20-10 shuffle data loader, bypass checks, 2x2 video generation, and Ground Truth comparative 21-figure image export logic.
 *   [dataset.py](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/dataset.py): Utility pipeline to manage automated downloading and extraction of target dataset archives.
-*   `images/`: Output directory containing high-resolution 300 DPI comparative figure figures for the final essay (`essay_figure_gt_comparison_seq01.png`, `essay_figure_gt_comparison_seq02.png`, `essay_figure_boundary_separation_detail.png`, etc.).
+*   `images/`: Output directory containing 21 high-resolution 300 DPI comparative figure images for the final essay (`essay_figure_gt_comparison_seq01.png`, `essay_figure_gt_comparison_seq02.png`, `essay_figure_boundary_separation_detail.png`, and individual GT frame figures).
 *   `videos/`: Output folder containing compiled 2x2 grid tracking videos (`unet_experiment_comparison_seq01.mp4`, `unet_experiment_comparison_test_seq01.mp4`, etc.).
 *   `compiles/`: Directory containing saved model weight checkpoints (`*.pth`) and learning history (`*.json`).
