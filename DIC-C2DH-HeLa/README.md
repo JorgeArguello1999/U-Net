@@ -90,7 +90,9 @@ We verify the algorithm's performance on three distinct levels:
 ---
 
 ## 📁 Project Structure
-*   [U-NET.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-NET.ipynb): The main interactive Jupyter notebook containing all cells, explanations, training loops, and video compiler setups.
-*   [dataset.py](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/dataset.py): Utility pipeline to manage automated downloading, extraction, and clean-up of target dataset zip archives.
-*   `videos/`: Output folder containing compiled grid videos (`unet_experiment_comparison.mp4` and `video_segmented_comparison.mp4`).
-*   `compiles/`: Directory containing saved model weight checkpoints (`*.pth`).
+*   [U-Net_tracking.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-Net_tracking.ipynb): Primary notebook containing full tracking, 70-20-10 shuffle data loader, bypass checks, and figure export logic.
+*   [U-NET.ipynb](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/DIC-C2DH-HeLa/U-NET.ipynb): Educational Jupyter notebook with detailed step-by-step U-Net explanations.
+*   [dataset.py](file:///Users/jorgearguello/Documents/Reesarch/InternShipSouthKorea/U-NET/dataset.py): Utility pipeline to manage automated downloading and extraction of target dataset archives.
+*   `images/`: Output directory containing high-resolution 300 DPI comparative figure figures for the final essay (`essay_figure_gt_comparison_seq01.png`, `essay_figure_gt_comparison_seq02.png`, `essay_figure_boundary_separation_detail.png`, etc.).
+*   `videos/`: Output folder containing compiled 2x2 grid tracking videos (`unet_experiment_comparison_seq01.mp4`, `unet_experiment_comparison_test_seq01.mp4`, etc.).
+*   `compiles/`: Directory containing saved model weight checkpoints (`*.pth`) and learning history (`*.json`).
