@@ -1,0 +1,239 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{U-Net for HeLa Cell Segmentation and Tracking: Architecture, Implementation, and a Comparative Study of a Baseline and a Distance-Weighted Advanced Model on the DIC-C2DH-HeLa Dataset\\
+\thanks{This report replaces an in-person presentation that could not be scheduled. It documents, in full, the theoretical review and the experimental pipeline built for the biomedical image analysis assignment based on the U-Net paper and data from the Cell Tracking Challenge (CTC).}
+}
+
+\author{\IEEEauthorblockN{Jorge Alexander Arguello (Alex)}
+\IEEEauthorblockA{\textit{Pontificia Universidad Cat\'olica del Ecuador Sede Ambato (PUCESA)}\\
+Ambato, Ecuador \\
+}
+}
+
+\maketitle
+
+\begin{abstract}
+This report presents the work carried out for the assignment ``read the U-Net paper, prepare a presentation, and apply segmentation to data from the Cell Tracking Challenge.'' Because the scheduled meeting to present the slides could not take place, this document is submitted instead, covering every element originally requested for the presentation: a summary of the U-Net architecture (encoder-decoder structure, skip connections, and the reasons it is well suited to biomedical image segmentation), the dataset selected from the Cell Tracking Challenge, the preprocessing strategy, the model and training configuration, and the segmentation results obtained. We implemented U-Net from scratch in PyTorch and applied it to the DIC-C2DH-HeLa dataset (Differential Interference Contrast microscopy of HeLa cells), training two configurations under an identical 70/20/10 data split: a \textbf{Baseline} model trained with a standard combination of Binary Cross-Entropy and Dice loss, and an \textbf{Advanced} model that adds elastic deformations and a distance-based pixel weight map -- following the separation-weight formulation proposed in the original U-Net paper -- to penalize errors in the narrow background gaps between touching cells. Both models were evaluated on the 18 manually annotated Gold Truth (GT) frames held out for testing. The Baseline model obtained a marginally higher mean Dice (0.9064 vs. 0.9002) and Recall (0.9416 vs. 0.9287), while the Advanced model achieved a better (lower) mean Hausdorff distance (37.38 px vs. 38.71 px), indicating more accurate boundary delineation. Qualitative inspection of tracking sequences confirms that the distance-weighted loss reduces the merging of adjacent cells, at a small cost in raw pixel overlap. We also report per-image metric distributions, the precision-recall behavior at different binarization thresholds, and a case study of the best, median, and worst individual predictions, which revealed that the single lowest-scoring test frame is an artifact of sparse Gold Truth annotation rather than a genuine segmentation failure.
+\end{abstract}
+
+\begin{IEEEkeywords}
+U-Net, Cell Segmentation, HeLa Cells, Deep Learning, Cell Tracking Challenge, Distance-Weighted Loss, Biomedical Image Analysis
+\end{IEEEkeywords}
+
+\section{Introduction}
+The assignment for this course required three deliverables: (1) reading the original U-Net paper by Ronneberger et al. \cite{unet} and summarizing its key ideas, particularly the encoder-decoder architecture, the skip connections, and why the architecture is effective for biomedical image segmentation; (2) selecting one dataset from the Cell Tracking Challenge (CTC), downloading it, and applying U-Net (or a related method) to perform cell segmentation, using crops/patches or a sliding-window strategy if the raw images were too large to process directly; and (3) presenting this work, together with the dataset description, the preprocessing/cropping strategy, the model and training settings, the results, and any difficulties encountered, in a short presentation.
+
+The presentation could not be delivered because the scheduled meeting did not take place. This report is therefore written to communicate, in article form, everything that was prepared for that presentation and everything that was actually done: the theoretical background on U-Net, the reasoning behind the dataset choice, the exact preprocessing and training pipeline that was implemented and executed, and the quantitative and qualitative results obtained from the trained models. No results, figures, or numbers presented here are hypothetical; all of them were produced by the notebook pipeline built for this assignment and are reproduced directly from its outputs.
+
+The remainder of the report is organized as follows. Section~\ref{sec:unet} summarizes the U-Net architecture as described in the original paper. Section~\ref{sec:dataset} describes the chosen dataset and justifies the choice. Section~\ref{sec:pipeline} details the preprocessing, augmentation, model, loss functions, and training configuration that were actually implemented. Section~\ref{sec:results} reports the quantitative and qualitative results. Section~\ref{sec:discussion} discusses the trade-offs observed and the practical difficulties encountered. Section~\ref{sec:conclusion} concludes the report.
+
+\section{U-Net: Architecture Summary}
+\label{sec:unet}
+U-Net \cite{unet} is a fully convolutional network originally proposed for the segmentation of biomedical images, a domain in which annotated data are scarce and expensive to produce. Its design directly addresses two problems that are typical of this setting: the need for pixel-precise localization and the need to train effectively from a small number of labeled images.
+
+\subsection{Encoder-Decoder Structure}
+The network is organized as a symmetric ``U''-shaped structure with two paths:
+\begin{itemize}
+    \item \textbf{Contracting path (encoder):} A sequence of repeated blocks, each composed of two $3\times3$ convolutions followed by a rectified linear unit (ReLU) and a $2\times2$ max-pooling operation with stride 2. At every pooling step the spatial resolution is halved while the number of feature channels is doubled. This path progressively captures contextual and semantic information (``what'' is in the image) at the cost of precise spatial location.
+    \item \textbf{Expansive path (decoder):} A mirrored sequence of blocks that perform an upsampling of the feature map (in the original paper, a $2\times2$ ``up-convolution'' that halves the number of channels), followed again by two $3\times3$ convolutions and ReLU activations. This path progressively recovers spatial resolution, enabling the network to output a full-resolution segmentation mask (``where'' each class is located).
+\end{itemize}
+
+\subsection{Skip Connections}
+The central architectural contribution of U-Net is the set of \textbf{skip connections} that link each level of the contracting path directly to the corresponding level of the expansive path. At every upsampling step, the feature map from the decoder is concatenated with the (cropped) feature map from the same-resolution level of the encoder, before the two convolutions of that decoder block are applied. This concatenation allows the network to combine the coarse, semantically rich information produced deep in the encoder with the fine-grained, high-resolution spatial information that would otherwise be lost through successive pooling. In practice, skip connections are what allow U-Net to produce sharp, well-localized boundaries instead of the blurry masks typically produced by encoder-only or heavily bottlenecked architectures.
+
+\subsection{Why U-Net Works Well for Biomedical Segmentation}
+Three properties explain the popularity of U-Net for biomedical imaging tasks such as cell segmentation:
+\begin{itemize}
+    \item \textbf{Data efficiency through heavy augmentation.} The original paper reports that U-Net can be trained end-to-end from a very small number of annotated images (tens, not thousands) when combined with aggressive data augmentation, in particular random elastic deformations that emulate realistic tissue and cell deformations.
+    \item \textbf{Precise instance separation via a weighted loss.} To force the network to learn thin separating borders between touching objects of the same class -- a very common situation in dense cell cultures -- the original paper introduces a pre-computed pixel-wise weight map that strongly penalizes errors in the small background gaps between adjacent instances. This weight map is added to the standard pixel-wise loss so that the network is explicitly rewarded for keeping neighboring cells separated instead of merging them into a single blob.
+    \item \textbf{Efficient full-image inference through an overlap-tile strategy.} Because the original architecture uses unpadded (``valid'') convolutions, the output map is smaller than the input. To segment arbitrarily large microscopy images without exceeding memory limits, the authors propose an overlap-tile strategy: the image is processed tile by tile, and the missing context at the border of each tile is extrapolated by mirroring the input, so that the seams between tiles are not visible in the final stitched segmentation.
+\end{itemize}
+These three properties are precisely what make U-Net attractive for the Cell Tracking Challenge data used in this work: few annotated frames, densely packed and touching cells, and images that are larger than what can be conveniently processed as a single batch on a single GPU.
+
+\section{Dataset Selection and Description}
+\label{sec:dataset}
+\subsection{Why the Cell Tracking Challenge and this Dataset}
+The assignment required choosing one dataset from the CTC repository. Among the sequences offered by the challenge, the \textbf{DIC-C2DH-HeLa} dataset was selected for three reasons. First, it is one of the reference 2D datasets of the CTC and is widely used in the cell-segmentation literature, which makes results easier to interpret and compare. Second, it is acquired with Differential Interference Contrast (DIC) microscopy, a modality that produces low-contrast, texture-rich images without fluorescent labeling; this makes the segmentation problem considerably harder than on fluorescence datasets and therefore a more meaningful test of U-Net's boundary-localization capabilities. Third, HeLa cells in this dataset grow in confluent clusters where cell membranes frequently touch or overlap, which directly exercises the instance-separation motivation behind the U-Net weighted-loss design discussed in Section~\ref{sec:unet}.
+
+\subsection{Dataset Structure}
+The dataset provides two annotated image sequences, \texttt{01} and \texttt{02}, each with:
+\begin{itemize}
+    \item Raw 8-bit grayscale microscopy frames (\texttt{.tif}).
+    \item A \texttt{\_ST} (Silver Truth) folder containing a dense, algorithmically generated segmentation mask for (almost) every raw frame of the sequence.
+    \item A \texttt{\_GT} (Gold/Ground Truth) folder containing \texttt{SEG} masks manually annotated by a human expert, but only for a sparse subset of frames (9 representative frames per sequence, i.e., 18 manually labeled frames in total across both sequences), plus a \texttt{TRA} folder with per-cell tracking identities used for the tracking-map visualizations shown in Section~\ref{sec:results}.
+\end{itemize}
+Sequences \texttt{01} and \texttt{02} were pooled together, giving 168 frames with a corresponding Silver Truth mask and 18 frames with a manually verified Gold Truth mask.
+
+\subsection{Data Split}
+Because only the Silver Truth masks are available densely, the pooled 168 ST-annotated frames were shuffled (fixed random seed) and split into 130 frames (70\%) for training and 38 frames (20\%) for validation. The 18 sparsely-annotated Gold Truth frames -- the only frames with a human-verified segmentation -- were kept fully separate and used exclusively as the final test set (10\% of the combined 186-frame pool). This means the models never saw a manually annotated frame during training or model selection; all reported test metrics are computed against independent human annotations that were held out from the entire training process.
+
+\section{Implementation Pipeline}
+\label{sec:pipeline}
+\subsection{Preprocessing}
+Each raw frame and its corresponding mask were loaded and resized to a fixed input resolution of $256\times256$ pixels: bilinear interpolation was used for the grayscale image, and nearest-neighbor interpolation for the binary mask, to avoid introducing intermediate (non-binary) label values. The resized image was then standardized with per-image Z-score normalization (subtracting the mean and dividing by the standard deviation).
+
+The implemented U-Net (Section~\ref{sec:model}) uses ``same'' padding on every convolution, which keeps the spatial resolution of the feature maps constant throughout the network. This is a deliberate simplification with respect to the unpadded-convolution scheme of the original paper: because the output of the network already has the same size as its input, the overlap-tile stitching procedure described in Section~\ref{sec:unet} is not required to reconstruct a full-resolution mask from the network output. Rather than tiling and stitching, full frames were resized directly to $256\times256$ for both training and inference, which was sufficient given the resolution of the DIC-C2DH-HeLa frames and the available GPU memory. Predicted $256\times256$ masks were subsequently resized back to the original frame dimensions with nearest-neighbor interpolation whenever a full-resolution mask was needed (for example, to build the tracking maps).
+
+\subsection{Data Augmentation}
+To compensate for the limited number of manually verified annotations, the training pipeline applies standard augmentation (random flips) to both experimental configurations, plus, for the Advanced configuration only, random \textbf{elastic deformations}. The elastic transform generates two independent random displacement fields (one per spatial axis) sampled uniformly in $[-1,1]$, smooths them with a Gaussian filter of standard deviation $\sigma = 10$ pixels, scales them by a factor $\alpha = 200$, and warps the image (bilinear interpolation) and the mask (nearest-neighbor interpolation) with the resulting displacement field. This directly follows the elastic-augmentation strategy proposed in the original U-Net paper to make the network invariant to the natural deformations of biological tissue.
+
+\subsection{Model Architecture}
+\label{sec:model}
+The network implemented follows the U-Net design of Section~\ref{sec:unet}, with single-channel grayscale input and a single-channel logit output (binary foreground/background segmentation):
+\begin{itemize}
+    \item \textbf{Encoder:} An initial double-convolution block (64 channels), followed by four downsampling blocks (\texttt{Down}), each consisting of $2\times2$ max-pooling followed by a double-convolution block, that increase the channel depth as $64 \rightarrow 128 \rightarrow 256 \rightarrow 512 \rightarrow 1024$.
+    \item \textbf{Decoder:} Four symmetric upsampling blocks (\texttt{Up}). Upsampling is performed with a $2\times2$ transposed convolution (stride 2), and the resulting feature map is concatenated with the corresponding skip connection from the encoder before being passed through a double-convolution block, mirroring the channel depths back down to 64.
+    \item \textbf{Double-convolution block:} Two $3\times3$ convolutions with ``same'' padding, each followed by Batch Normalization and a ReLU activation. Batch Normalization was added on top of the original U-Net design to stabilize training given the small batch size (4) used in these experiments.
+    \item \textbf{Output layer:} A final $1\times1$ convolution mapping the 64-channel decoder output to a single-channel logit map, which is converted to a probability with a sigmoid activation.
+\end{itemize}
+Both the Baseline and the Advanced models share exactly this architecture; the two experiments differ only in the training data augmentation and the loss function described below.
+
+\subsection{Loss Functions}
+Both configurations use a \textit{Combo Loss} that linearly combines Binary Cross-Entropy (BCE) and Dice loss with weight $\alpha = 0.5$:
+\begin{equation}
+\mathcal{L}_{\text{combo}} = \alpha \cdot \mathcal{L}_{\text{BCE}} + (1-\alpha)\cdot\mathcal{L}_{\text{Dice}}
+\end{equation}
+For the \textbf{Advanced} model, the BCE term is replaced by a pixel-weighted BCE, where the per-pixel weight map $w(x)$ is pre-computed for every training mask following the class-balancing and border-separation formulation of the original U-Net paper:
+\begin{equation}
+w(x) = w_c(x) + w_0 \cdot \exp\left(-\frac{(d_1(x)+d_2(x))^2}{2\sigma^2}\right)
+\end{equation}
+where $w_c(x)$ rebalances the loss between the (majority) background and (minority) foreground classes, and $d_1(x)$ and $d_2(x)$ are the distances from pixel $x$ to the borders of the nearest and second-nearest cell instances, computed with a Euclidean distance transform on the connected components of the mask. The parameters $w_0 = 10$ and $\sigma = 5$ pixels were used, matching the values reported in the original U-Net paper. This map assigns very high weight to the thin background strips separating adjacent cells, so that classification errors in exactly those regions are penalized far more heavily than errors elsewhere in the image. The weight map is warped consistently with the elastic deformation applied to its corresponding image and mask.
+
+\subsection{Training Configuration}
+Both models were trained with the AdamW optimizer (learning rate $1\times10^{-4}$, weight decay $1\times10^{-4}$) and a \textit{ReduceLROnPlateau} scheduler (factor 0.5, patience 3 epochs, monitoring validation loss). Training used a batch size of 4 for 20 epochs, with images resized to $256\times256$ as described above. Model checkpoints were saved whenever the validation loss improved, and the best checkpoint of each experiment was the one used for the final test evaluation and for all figures reported in Section~\ref{sec:results}.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{learning_curves.png}}
+\caption{Training diagnostics for the Baseline (A) and Advanced (B) models over 20 epochs: training/validation loss (top left), Dice/IoU on the Silver-Truth validation split (top right), precision/recall/F1 on validation (bottom left), and wall-clock computation time per epoch (bottom right).}
+\label{fig:learning_curves}
+\end{figure}
+
+Fig.~\ref{fig:learning_curves} shows that both models converge smoothly within the 20 training epochs, with the Advanced model reaching a lower training and validation loss throughout, consistent with the additional regularization provided by elastic deformations. Validation Dice/IoU, precision, recall, and F1 for both models converge to comparable plateaus after approximately 5 epochs. Because both experiments share the same underlying architecture, per-epoch computation time is very similar between the two configurations; the notably higher first-epoch time for the Baseline model is attributable to one-time CUDA/cuDNN initialization overhead rather than to a structural difference between the two pipelines.
+
+\section{Results}
+\label{sec:results}
+\subsection{Evaluation Metrics}
+The following metrics were computed on the 18 held-out Gold Truth test frames:
+\begin{itemize}
+    \item \textbf{Dice coefficient and IoU (Intersection over Union):} Region-overlap metrics between the predicted binary mask and the Gold Truth mask; higher is better.
+    \item \textbf{Precision and Recall:} Precision is the fraction of predicted foreground pixels that are correct; Recall is the fraction of true foreground pixels that were recovered.
+    \item \textbf{F1-score:} The harmonic mean of pixel-level precision and recall.
+    \item \textbf{Hausdorff distance:} The maximum distance between the contour of the predicted mask and the contour of the Gold Truth mask, in pixels; a boundary-fidelity metric where lower is better.
+\end{itemize}
+
+\subsection{Quantitative Results}
+Given the small size of the test set ($N=18$ Gold Truth images), non-parametric bootstrap resampling was used to obtain 95\% confidence intervals for all metrics, and a Wilcoxon signed-rank test was used to assess whether the paired per-image differences between the two models were statistically significant. Table~\ref{tab:metrics} summarizes the mean test-set scores for both models.
+
+\begin{table}[htbp]
+\caption{Test Metrics Summary (Mean values over $N=18$ Gold Truth images)}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{Baseline (A)} & \textbf{Advanced (B)} \\
+\midrule
+Dice & 0.9064 & 0.9002 \\
+IoU & 0.8543 & 0.8432 \\
+Precision & 0.9066 & 0.9067 \\
+Recall & 0.9416 & 0.9287 \\
+F1-Score & 0.9064 & 0.9002 \\
+Hausdorff (px) & 38.71 & 37.38 \\
+\bottomrule
+\end{tabular}
+\label{tab:metrics}
+\end{center}
+\end{table}
+
+The Baseline model (A) achieves a slightly higher mean Dice (0.9064 vs. 0.9002) and Recall (0.9416 vs. 0.9287), while precision is essentially tied between the two models (0.9066 vs. 0.9067). The Advanced model (B) achieves the better (lower) mean Hausdorff distance (37.38~px vs. 38.71~px), indicating that its predicted boundaries are, on average, closer to the true cell contours. A Wilcoxon signed-rank test on the paired per-image scores confirms that the differences in both Dice ($p = 0.0104$) and Recall ($p < 0.001$) are statistically significant despite their small absolute magnitude, indicating a systematic (not merely random) behavioral difference between the two training configurations.
+
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=\textwidth]{metric_distributions.png}}
+\caption{Per-image distributions of Dice, IoU, and Hausdorff distance over the 18-image Gold Truth test set, shown as violin plots with an overlaid box plot. Both models show a similar overall spread, including one strong low-scoring outlier that is analyzed in Fig.~\ref{fig:qualitative_case}; the median Hausdorff distance is lower for the Advanced (B) model.}
+\label{fig:metric_dist}
+\end{figure*}
+
+Fig.~\ref{fig:metric_dist} disaggregates the aggregate scores of Table~\ref{tab:metrics} into their per-image distributions. Both models exhibit the same qualitative shape: a tight cluster of high-scoring predictions (Dice and IoU concentrated above 0.85-0.90) plus a single strong outlier near Dice~$\approx 0.25$ that pulls the mean down for both configurations equally. The Hausdorff-distance panel shows that, although both distributions span a similar range, the median and interquartile range of the Advanced model are shifted toward lower (better) values than the Baseline model, which is consistent with the boundary-focused effect of the distance-weighted loss.
+
+\subsection{Precision-Recall Behavior and Binarization Threshold}
+By default, model outputs were binarized at a probability threshold of 0.5. Because cellular foreground occupies only a minority of the image area in this dataset, this default threshold is not necessarily optimal.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{pr_curve_threshold.png}}
+\caption{Left: pixel-level Precision-Recall curve on the Gold Truth test set. Right: F1-score as a function of the binarization threshold; the dashed vertical lines mark the threshold that maximizes F1 for each model (0.40 for Baseline, 0.25 for Advanced).}
+\label{fig:pr_curve}
+\end{figure}
+
+As shown in Fig.~\ref{fig:pr_curve}, the Baseline model traces a slightly more favorable precision-recall curve overall, and its F1-optimal binarization threshold is 0.40. The Advanced model's F1-optimal threshold is lower, at 0.25: because the distance-weighted loss heavily penalizes the network near cell boundaries, the Advanced model tends to output lower-confidence probabilities in those regions, and a lower threshold is required to fully recover the cell extent without under-segmenting.
+
+\subsection{Qualitative Comparison on Tracking Sequences}
+To evaluate the models in a setting closer to their intended downstream use, predictions were also generated on the frames where a human Ground Truth mask is available, alongside the corresponding Silver Truth mask and a cell-instance tracking map built from the predicted segmentation with a simple centroid-distance tracker.
+
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=\textwidth]{essay_figure_gt_comparison_seq01.png}}
+\caption{Sequence 01, frames t002, t005, and t021: raw DIC image, Human Ground Truth, algorithmic Silver Truth, Baseline (Exp A) prediction, Advanced (Exp B) prediction, and the resulting instance-tracking map (colored by cell identity, with the live cell count in the panel title) obtained from the Advanced model's predictions.}
+\label{fig:seq01}
+\end{figure*}
+
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=\textwidth]{essay_figure_gt_comparison_seq02.png}}
+\caption{Sequence 02, frames t006, t007, and t014: same panel layout as Fig.~\ref{fig:seq01}, illustrating denser cell confluence and the corresponding tracking maps.}
+\label{fig:seq02}
+\end{figure*}
+
+Figs.~\ref{fig:seq01} and~\ref{fig:seq02} show that both models produce segmentations that closely follow the overall cell layout of the Human Ground Truth and the Silver Truth. The Baseline predictions (Exp A) tend to produce broader, more contiguous foreground regions, occasionally merging two adjacent cells into a single connected component. The Advanced predictions (Exp B) more consistently preserve a thin background gap between touching cells, which is visible in several rows of both figures and is what allows the instance-tracking step (rightmost column) to assign a separate identity and centroid to each individual cell.
+
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=\textwidth]{essay_figure_boundary_separation_detail.png}}
+\caption{Close-up comparison on a single frame: Raw image, Ground Truth (GT), Silver Truth (ST), Baseline prediction (Exp A, merged borders), and Advanced prediction (Exp B, separated borders). The Advanced model preserves a visible gap between the top three touching cells, which the Baseline model merges into a single region.}
+\label{fig:boundary_detail}
+\end{figure*}
+
+Fig.~\ref{fig:boundary_detail} isolates this effect on a single representative frame: the Baseline model (Exp A) merges the cluster of three touching cells at the top of the frame into a single connected blob, whereas the Advanced model (Exp B) keeps them visually separated, closely matching the topology of the Ground Truth and Silver Truth masks.
+
+\subsection{Case Study: Best, Median, and Worst Predictions}
+\begin{figure*}[htbp]
+\centerline{\includegraphics[width=\textwidth]{qualitative_best_median_worst.png}}
+\caption{Raw image, Ground Truth, and binary predictions of both models for the worst-, median-, and best-scoring test frames, ranked by Baseline Dice. Dice/IoU values are reported above each prediction panel.}
+\label{fig:qualitative_case}
+\end{figure*}
+
+To understand the single low-scoring outlier visible in Fig.~\ref{fig:metric_dist}, Fig.~\ref{fig:qualitative_case} shows the worst-, median-, and best-scoring test frames for both models. In the median case (Dice = 0.964 for Baseline, 0.944 for Advanced) and the best case (Dice = 0.946 for Baseline, 0.952 for Advanced -- the only case in which the Advanced model actually scores higher), both models produce dense, well-formed segmentations that closely follow the Ground Truth. In the worst case (Dice = 0.247 for Baseline, 0.249 for Advanced), however, the raw image clearly contains eight to nine visible cells, and both models correctly segment essentially all of them, yet the Ground Truth mask for that particular frame only labels three cells. This mismatch, rather than a genuine segmentation failure, is what drives the Dice score down to approximately 0.25 for both models: because the CTC Gold Truth masks are sparse and only a subset of visible cells is manually annotated in every labeled frame, a model that correctly finds unlabeled cells is penalized by the overlap metric as if it had produced false positives. This observation is an important caveat for interpreting the aggregate scores in Table~\ref{tab:metrics} and the outlier in Fig.~\ref{fig:metric_dist}.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Area vs. Topology: A Boundary Trade-off}
+The central finding of this comparative study is a trade-off between maximizing raw pixel overlap (Dice/Recall) and preserving the correct topological structure of the scene (i.e., keeping distinct cells separated). The Baseline model is comparatively ``greedy'' with respect to area: it classifies pixels as foreground more liberally, which yields a marginally higher Dice and a clearly higher Recall, but at the cost of occasionally merging adjacent cells into a single connected component, as seen in Fig.~\ref{fig:boundary_detail}. The Advanced model, constrained by the distance-weighted loss and regularized by elastic deformations, is more conservative at cell borders: it deliberately predicts background in the narrow gaps between touching cells, sacrificing a small amount of overlap (lower Dice and Recall) in exchange for a measurably better Hausdorff distance and, qualitatively, cleaner instance boundaries in the tracking maps of Figs.~\ref{fig:seq01} and~\ref{fig:seq02}. For downstream tasks such as cell tracking and counting, where merging two cells into one instance is a much more damaging error than a small loss of boundary area, this trade-off favors the Advanced configuration.
+
+\subsection{Effect of the Binarization Threshold}
+The analysis in Fig.~\ref{fig:pr_curve} shows that the default 0.5 threshold is suboptimal for both models and, more importantly, that the two models require different optimal thresholds (0.40 for the Baseline, 0.25 for the Advanced model). This is a direct consequence of the distance-weighted loss: because the Advanced model is trained to be cautious near boundaries, its output probabilities near cell edges are systematically lower, and using the same threshold as the Baseline model would under-segment its predictions.
+
+\subsection{Limitations: Sparse Annotation and Small Test Set}
+Two practical difficulties were identified during this work. First, the CTC Gold Truth annotations for DIC-C2DH-HeLa are sparse (only 9 manually labeled frames per sequence), which limits the final test set to 18 images; this is small enough that a single frame can noticeably shift aggregate statistics, as shown by the outlier discussed above and visualized in Fig.~\ref{fig:qualitative_case}. Bootstrap confidence intervals and a Wilcoxon signed-rank test were used specifically to compensate for this limited sample size when comparing the two models. Second, as illustrated by the worst-case frame in Fig.~\ref{fig:qualitative_case}, the sparse Gold Truth annotations themselves are sometimes incomplete relative to the number of cells visible in the raw image, which can artificially depress the overlap-based metrics for an otherwise correct prediction; this is an inherent property of the dataset rather than a defect of either trained model, and it should be kept in mind when interpreting Dice/IoU values on this particular benchmark.
+
+\subsection{Deviation from the Original Overlap-Tile Strategy}
+Although the assignment suggested using crops, patches, or a sliding-window approach given the potentially large size of the raw microscopy images, in this implementation full DIC-C2DH-HeLa frames were resized directly to $256\times256$ pixels rather than tiled into patches. This choice was possible because (i) the frame resolution of this particular CTC sequence is moderate and fits comfortably in GPU memory at that resolution, and (ii) the implemented U-Net uses same-padding convolutions, so the network output already matches the input resolution and does not require the border-mirroring/stitching procedure used in the original paper's unpadded-convolution design. This is a deliberate simplification relative to the original overlap-tile strategy summarized in Section~\ref{sec:unet}, made to keep the training pipeline simple; a patch-based sliding-window approach, as originally suggested in the assignment, remains a natural extension for datasets with substantially larger frames.
+
+\section{Conclusion}
+\label{sec:conclusion}
+This report documents the complete work carried out for the assignment: a summary of the U-Net architecture -- its encoder-decoder structure, its skip connections, and the reasons it is effective for biomedical image segmentation -- and its practical application to the DIC-C2DH-HeLa dataset from the Cell Tracking Challenge. Two U-Net models sharing an identical architecture were trained under a consistent 70/20/10 data split: a Baseline model with standard augmentation and a combined BCE-Dice loss, and an Advanced model adding elastic deformations and a distance-weighted loss designed to separate touching cell instances. On the 18-image Gold Truth test set, the Baseline model achieved marginally higher overlap metrics (Dice 0.9064 vs. 0.9002, Recall 0.9416 vs. 0.9287), while the Advanced model achieved a better Hausdorff distance (37.38~px vs. 38.71~px) and produced visibly cleaner cell-instance boundaries, which is directly relevant to downstream cell tracking. Case-study analysis further showed that the single lowest-scoring test frame reflects sparse Gold Truth annotation rather than a segmentation error by either model, underscoring the importance of examining per-image results, and not only aggregate means, when evaluating segmentation models on small, sparsely annotated biomedical benchmarks.
+
+\begin{thebibliography}{00}
+\bibitem{unet} O. Ronneberger, P. Fischer, and T. Brox, ``U-Net: Convolutional Networks for Biomedical Image Segmentation,'' in \textit{Medical Image Computing and Computer-Assisted Intervention -- MICCAI 2015}, Springer, Cham, 2015, pp. 234--241.
+\bibitem{ctc} Cell Tracking Challenge, ``DIC-C2DH-HeLa dataset,'' \url{https://celltrackingchallenge.net/2d-datasets/}, accessed 2026.
+\end{thebibliography}
+
+\end{document}
